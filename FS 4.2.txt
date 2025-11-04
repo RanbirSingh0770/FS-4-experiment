@@ -1,0 +1,52 @@
+const express = require("express")
+const app = express()
+app.use(express.json())
+
+// fake DB
+let cards = [
+    { id: 1, suit: "Hearts", value: "A" },
+    { id: 2, suit: "Spades", value: "K" }
+]
+
+// GET all cards
+app.get("/cards", (req, res) => {
+    res.json(cards)
+})
+
+// GET card by id
+app.get("/cards/:id", (req, res) => {
+    const id = parseInt(req.params.id)
+    const card = cards.find(c => c.id === id)
+    card ? res.json(card) : res.status(404).json({msg:"Not found"})
+})
+
+// POST add card
+app.post("/cards", (req, res) => {
+    const newCard = {
+        id: cards.length + 1,
+        suit: req.body.suit,
+        value: req.body.value
+    }
+    cards.push(newCard)
+    res.status(201).json(newCard)
+})
+
+// PUT update card
+app.put("/cards/:id", (req, res) => {
+    const id = parseInt(req.params.id)
+    const card = cards.find(c => c.id === id)
+    if(!card) return res.status(404).json({msg:"Not found"})
+
+    card.suit = req.body.suit || card.suit
+    card.value = req.body.value || card.value
+    res.json(card)
+})
+
+// DELETE card
+app.delete("/cards/:id", (req, res) => {
+    const id = parseInt(req.params.id)
+    cards = cards.filter(c => c.id !== id)
+    res.json({msg:"Deleted"})
+})
+
+app.listen(3000, () => console.log("Server running on port 3000"))

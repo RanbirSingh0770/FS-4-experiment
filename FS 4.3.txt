@@ -1,0 +1,119 @@
+const express = require("express")
+const app = express()
+app.use(express.json())
+
+// TTL (lock timeout)
+const LOCK_EXPIRE_MS = 2 * 60 * 1000 // 2 minutes
+
+// sample EVENT seats
+// event ev1 has A1..A20 seats
+let events = {
+    ev1:{
+        seats:(()=>{
+            let s={}
+            for(let i=1;i<=20;i++){
+                s["A"+i]={status:"available"}
+            }
+            return s
+        })()
+    }
+}
+
+// remove expired lock
+function releaseExpired(eventId){
+    let now = Date.now()
+    let seats = events[eventId].seats
+    for(const seatId in seats){
+        let seat = seats[seatId]
+        if(seat.status==="locked" && seat.expiresAt <= now){
+            seat.status="available"
+            delete seat.lockedBy
+            delete seat.expiresAt
+        }
+    }
+}
+
+// get seats 
+app.get("/events/:eid/seats",(req,res)=>{
+    const eid = req.params.eid
+    releaseExpired(eid)
+    res.json(events[eid].seats)
+})
+
+// lock seats
+app.post("/events/:eid/lock",(req,res)=>{
+    const eid = req.params.eid
+    const {userId,seats}=req.body
+
+    if(!userId || !Array.isArray(seats)) 
+        return res.status(400).json({msg:"userId & seats[] required"})
+
+    releaseExpired(eid)
+
+    // try lock
+    let locked=[]
+    for(const sid of seats){
+        let s = events[eid].seats[sid]
+        if(!s || s.status!=="available"){
+            // rollback
+            for(const ls of locked){
+                events[eid].seats[ls].status="available"
+                delete events[eid].seats[ls].lockedBy
+                delete events[eid].seats[ls].expiresAt
+            }
+            return res.status(409).json({msg:`seat ${sid} not available`})
+        }
+        s.status="locked"
+        s.lockedBy=userId
+        s.expiresAt=Date.now()+LOCK_EXPIRE_MS
+        locked.push(sid)
+    }
+
+    return res.json({msg:"locked", seats:locked,expiresAt:Date.now()+LOCK_EXPIRE_MS})
+})
+
+// confirm booking
+app.post("/events/:eid/confirm",(req,res)=>{
+    const eid=req.params.eid
+    const {userId,seats}=req.body
+
+    if(!userId || !Array.isArray(seats))
+        return res.status(400).json({msg:"userId & seats[] required"})
+
+    releaseExpired(eid)
+
+    // verify
+    for(const sid of seats){
+        let s=events[eid].seats[sid]
+        if(!s || s.status!=="locked" || s.lockedBy!==userId){
+            return res.status(409).json({msg:`cannot confirm seat ${sid}`})
+        }
+    }
+
+    // mark sold
+    for(const sid of seats){
+        let s=events[eid].seats[sid]
+        s.status="sold"
+        delete s.lockedBy
+        delete s.expiresAt
+    }
+    return res.json({msg:"confirmed",seats})
+})
+
+// release
+app.post("/events/:eid/release",(req,res)=>{
+    const eid=req.params.eid
+    const {userId,seats}=req.body
+
+    for(const sid of seats){
+        let s=events[eid].seats[sid]
+        if(s && s.status==="locked" && s.lockedBy===userId){
+            s.status="available"
+            delete s.lockedBy
+            delete s.expiresAt
+        }
+    }
+    return res.json({msg:"released"})
+})
+
+app.listen(3000,()=>console.log("server running on 3000"))
